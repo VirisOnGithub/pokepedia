@@ -1,4 +1,6 @@
 use crate::HtmlParser;
+use crate::Type;
+use crate::TypeTable;
 use scraper::Html;
 
 #[derive(Default)]
@@ -23,6 +25,7 @@ pub struct PokemonPage {
     pub image_bytes: Option<Vec<u8>>,
     pub stats: Option<Vec<(String, u32)>>,
     pub abilities: Option<Vec<String>>,
+    pub types: Option<Vec<Type>>,
 }
 
 impl PokepediaApp {
@@ -113,6 +116,19 @@ fn show_pokemon_page(ui: &mut egui::Ui, pokemon: &PokemonPage) {
     ui.heading(format!("{} ({})", &pokemon.name, &pokemon.english_name));
     ui.hyperlink(&pokemon.url);
 
+    // Types
+    ui.horizontal(|ui| {
+        if let Some(types) = &pokemon.types {
+            for type_ in types {
+                ui.add(
+                    egui::Image::new(type_.type_image_source())
+                        .max_width(200.0)
+                        .corner_radius(10),
+                );
+            }
+        }
+    });
+
     // Image + Stats
     ui.horizontal(|ui| {
         // Stats on the left, constrained to a fixed width
@@ -144,6 +160,28 @@ fn show_pokemon_page(ui: &mut egui::Ui, pokemon: &PokemonPage) {
     // Abilities
     if let Some(abilities) = &pokemon.abilities {
         create_abilities_section(ui, abilities);
+    }
+
+    // Type effectiveness table
+    let type_table = TypeTable::new();
+    if let Some(types) = &pokemon.types {
+        ui.label("Type effectiveness");
+        ui.horizontal(|ui| {
+            for type_ in Type::ALL {
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Image::new(type_.type_image_source())
+                            .max_width(100.0)
+                            .corner_radius(10),
+                    );
+                    ui.label(
+                        type_table
+                            .attack(type_, types[0], Some(types[1]))
+                            .to_string(),
+                    )
+                });
+            }
+        });
     }
 }
 
@@ -230,6 +268,21 @@ fn fetch_page_content(page: &str) -> Result<Page, Box<dyn std::error::Error>> {
     // Abilities
     let abilities = document.texts("th:has(a[title='Talent']) + td > a");
 
+    // Types
+    let types = document
+        .hrefs("th:has(a[title='Type']) + td a")
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|href| {
+            let raw = href
+                .strip_prefix('/')
+                .and_then(|s| s.strip_suffix("_(type)"))?;
+
+            let decoded = urlencoding::decode(raw).ok()?.into_owned();
+            Type::from_french_name(&decoded)
+        })
+        .collect::<Vec<Type>>();
+
     Ok(Page::Pokemon(PokemonPage {
         name: page.to_string(),
         url: base_url,
@@ -242,6 +295,7 @@ fn fetch_page_content(page: &str) -> Result<Page, Box<dyn std::error::Error>> {
         },
         stats: Some(stats),
         abilities,
+        types: Some(types),
     }))
 }
 

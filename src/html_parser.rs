@@ -6,6 +6,7 @@ pub trait HtmlParser {
     fn image(&self, selector: &str) -> Option<(String, Vec<u8>)>;
     fn text(&self, selector: &str) -> Option<String>;
     fn texts(&self, selector: &str) -> Option<Vec<String>>;
+    fn hrefs(&self, selector: &str) -> Option<Vec<String>>;
 }
 
 impl HtmlParser for Html {
@@ -71,6 +72,15 @@ impl HtmlParser for Html {
             self.select(&text_select)
                 .map(|elem| elem.text().collect::<Vec<_>>().join(" ").trim().to_string())
                 .filter(|s| !s.is_empty())
+                .collect(),
+        )
+    }
+
+    fn hrefs(&self, selector: &str) -> Option<Vec<String>> {
+        let link_select = Selector::parse(selector).ok()?;
+        Some(
+            self.select(&link_select)
+                .filter_map(|elem| elem.value().attr("href").map(|h| h.to_string()))
                 .collect(),
         )
     }
