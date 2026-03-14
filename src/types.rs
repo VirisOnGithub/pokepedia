@@ -37,6 +37,19 @@ impl Effectiveness {
             Effectiveness::SuperEffective => 2.0,
         }
     }
+
+    pub fn color(multiplier: f32) -> egui::Color32 {
+        let hex_string = match multiplier {
+            0.0 => "#35393B",
+            0.25 => "#0BA63C",
+            0.5 => "#1A6600",
+            1.0 => "#4D4D00",
+            2.0 => "#660000",
+            4.0 => "#9E0F00",
+            _ => "#FFFFFF",
+        };
+        egui::Color32::from_hex(hex_string).unwrap_or(egui::Color32::WHITE)
+    }
 }
 
 impl Type {

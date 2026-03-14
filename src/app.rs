@@ -1,6 +1,8 @@
 use crate::HtmlParser;
 use crate::Type;
 use crate::TypeTable;
+use crate::types::Effectiveness;
+use egui::RichText;
 use scraper::Html;
 
 #[derive(Default)]
@@ -24,7 +26,7 @@ pub struct PokemonPage {
     pub image_url: String,
     pub image_bytes: Option<Vec<u8>>,
     pub stats: Option<Vec<(String, u32)>>,
-    pub abilities: Option<Vec<String>>,
+    pub abilities: Option<Vec<(String, String)>>,
     pub types: Option<Vec<Type>>,
 }
 
@@ -123,6 +125,7 @@ fn show_pokemon_page(ui: &mut egui::Ui, pokemon: &PokemonPage) {
                 ui.add(
                     egui::Image::new(type_.type_image_source())
                         .max_width(200.0)
+                        .maintain_aspect_ratio(true)
                         .corner_radius(10),
                 );
             }
@@ -130,23 +133,37 @@ fn show_pokemon_page(ui: &mut egui::Ui, pokemon: &PokemonPage) {
     });
 
     // Image + Stats
+    let mut fittable_image = true;
+    let mut image = None;
+    let mut available_image = false;
+    let stats_width = 300.0;
+    if let Some(bytes) = &pokemon.image_bytes {
+        let uri = format!("bytes://pokepedia/{}", pokemon.name);
+        image = Some(egui::Image::from_bytes(uri, bytes.clone()));
+        available_image = true;
+    }
     ui.horizontal(|ui| {
         // Stats on the left, constrained to a fixed width
         if let Some(stats) = &pokemon.stats {
-            ui.allocate_ui(egui::Vec2::new(300.0, ui.available_height()), |ui| {
+            ui.allocate_ui(egui::Vec2::new(stats_width, ui.available_height()), |ui| {
                 create_stats_section(ui, stats);
             });
         }
 
-        // Image on the right, sized to fill available height
-        if let Some(bytes) = &pokemon.image_bytes {
-            let uri = format!("bytes://pokepedia/{}", pokemon.name);
+        // Image on the right, sized to fill available height, except if too small
+        if available_image {
             let available = ui.available_size();
-            ui.add(
-                egui::Image::from_bytes(uri, bytes.clone())
-                    .fit_to_exact_size(available)
-                    .corner_radius(10),
-            );
+            if available.x > available.y {
+                ui.add(
+                    image
+                        .clone()
+                        .expect("No image there")
+                        .fit_to_exact_size(available)
+                        .corner_radius(10),
+                );
+            } else {
+                fittable_image = false;
+            }
         } else if !pokemon.image_url.is_empty() {
             ui.label(format!(
                 "URL trouvée mais image non chargée : {}",
@@ -157,6 +174,16 @@ fn show_pokemon_page(ui: &mut egui::Ui, pokemon: &PokemonPage) {
         }
     });
 
+    if !fittable_image && available_image {
+        ui.add(
+            image
+                .expect("No image there")
+                .max_width(stats_width)
+                .maintain_aspect_ratio(true)
+                .corner_radius(10),
+        );
+    }
+
     // Abilities
     if let Some(abilities) = &pokemon.abilities {
         create_abilities_section(ui, abilities);
@@ -164,24 +191,63 @@ fn show_pokemon_page(ui: &mut egui::Ui, pokemon: &PokemonPage) {
 
     // Type effectiveness table
     let type_table = TypeTable::new();
-    if let Some(types) = &pokemon.types {
+    if let Some(types) = &pokemon.types
+        && !types.is_empty()
+    {
         ui.label("Type effectiveness");
-        ui.horizontal(|ui| {
-            for type_ in Type::ALL {
-                ui.vertical(|ui| {
-                    ui.add(
-                        egui::Image::new(type_.type_image_source())
-                            .max_width(100.0)
-                            .corner_radius(10),
-                    );
-                    ui.label(
-                        type_table
-                            .attack(type_, types[0], Some(types[1]))
-                            .to_string(),
-                    )
-                });
-            }
-        });
+
+        let available_width = ui.available_width();
+        let item_width = 100.0;
+        let spacing = 8.0;
+        let cols = ((available_width / (item_width + spacing)).floor() as usize).max(1);
+        let all_types: Vec<_> = Type::ALL.iter().collect();
+
+        egui::Grid::new("type_effectiveness_grid")
+            .num_columns(cols)
+            .min_col_width(item_width)
+            .max_col_width(item_width)
+            .spacing([spacing, spacing])
+            .show(ui, |ui| {
+                for (i, type_) in all_types.iter().enumerate() {
+                    ui.vertical_centered(|ui| {
+                        ui.add(
+                            egui::Image::new(type_.type_image_source())
+                                .max_width(100.0)
+                                .maintain_aspect_ratio(true)
+                                .corner_radius(10),
+                        );
+                        let effectiveness = type_table.attack(
+                            **type_,
+                            types[0],
+                            if types.len() > 1 {
+                                Some(types[1])
+                            } else {
+                                None
+                            },
+                        );
+                        ui.allocate_ui([item_width, 20.0].into(), |ui| {
+                            let fill_color = Effectiveness::color(effectiveness);
+                            egui::Frame::new()
+                                .fill(fill_color)
+                                .corner_radius(20.0)
+                                .inner_margin(egui::Margin::symmetric(12, 6))
+                                .stroke(egui::Stroke::new(1.0, egui::Color32::BLACK))
+                                .show(ui, |ui| {
+                                    ui.add(egui::Label::new(
+                                        RichText::new(effectiveness.to_string())
+                                            .strong()
+                                            .size(20.0),
+                                    ))
+                                });
+                        })
+                    });
+
+                    if (i + 1) % cols == 0 {
+                        ui.allocate_space([ui.available_width(), 0.0].into());
+                        ui.end_row();
+                    }
+                }
+            });
     }
 }
 
@@ -224,10 +290,10 @@ fn threshold_color_stats(value: u32) -> egui::Color32 {
     }
 }
 
-fn create_abilities_section(ui: &mut egui::Ui, abilities: &[String]) {
+fn create_abilities_section(ui: &mut egui::Ui, abilities: &[(String, String)]) {
     ui.label("Talents :");
-    for ability in abilities {
-        ui.label(format!("- {}", ability));
+    for (name, description) in abilities {
+        ui.label(format!("- {}", name)).on_hover_text(description);
     }
 }
 
@@ -266,7 +332,21 @@ fn fetch_page_content(page: &str) -> Result<Page, Box<dyn std::error::Error>> {
     }
 
     // Abilities
-    let abilities = document.texts("th:has(a[title='Talent']) + td > a");
+    let abilities = Some(
+        document
+            .texts("div:has(h3:is(#Talents, #Talent)) + ul > li")
+            .expect("Couldn't fetch abilities")
+            .iter()
+            .map(|ability_str| {
+                let parts: Vec<&str> = ability_str.splitn(2, ':').collect();
+                if parts.len() == 2 {
+                    (parts[0].trim().to_string(), parts[1].trim().to_string())
+                } else {
+                    (ability_str.trim().to_string(), String::new())
+                }
+            })
+            .collect(),
+    );
 
     // Types
     let types = document
